@@ -40,4 +40,21 @@ DEVICE_CONFIGS = {
             {"name": "浊度", "unit": "NTU"},
         ],
     },
+    "NHN-206": {
+        "name": "NHN-206 氨氮传感器",
+        "default_address": 0x06,
+        "baudrate": 9600,
+        "bytesize": 8,
+        "parity": "N",
+        "stopbits": 1,
+        "protocol": "Modbus RTU",
+        "function_code": 0x03,
+        "start_address": 0x0000,
+        "register_count": 4,
+        "parser": "parse_nhn206",
+        "items": [
+            {"name": "氨氮", "unit": "mg/L"},
+            {"name": "温度", "unit": "℃"},
+        ],
+    },
 }

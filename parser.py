@@ -68,8 +68,18 @@ def parse_cod408(response):
         "浊度": turbidity,
     }
 
+def parse_nhn206(response):
+    """解析 NHN-206 前 4 个寄存器：氨氮、温度。"""
+    data = _checked_pair_registers(response, expected_register_bytes=8)
+    nhn, temperature = _decode_scaled_registers(data, 2, "NHN-206")
+    return {
+        "氨氮": nhn,
+        "温度": temperature,
+    }
+
 
 PARSERS = {
     "parse_rdo106": parse_rdo106,
     "parse_cod408": parse_cod408,
+    "parse_nhn206": parse_nhn206,
 }
