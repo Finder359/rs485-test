@@ -5,6 +5,7 @@ from modbus import (
     ModbusCommunicationError,
     build_read_request,
     open_serial_port,
+    scan_modbus_addresses,
     scan_serial_ports,
     send_and_read,
 )
@@ -54,15 +55,76 @@ def parse_address(text, default_address):
     return address
 
 
-def prompt_address(config):
+def prompt_address(config, ser):
+    """确认设备地址，并在需要时自动扫描、匹配已有型号。"""
     default = config["default_address"]
     print(f"\n当前设备：{config['name']}")
     print(f"默认设备地址：0x{default:02X}")
+    print("输入选项：")
+    print("  直接回车：使用默认地址")
+    print("  1：手动输入地址")
+    print("  2：自动扫描所有地址（1～254）")
 
     while True:
-        text = input("请输入设备地址（直接回车使用默认地址，例如 9 或 0x09）：").strip()
+        text = input("请选择操作或直接输入地址：").strip()
+
+        if text == "":
+            return default, config
+
+        if text == "1":
+            while True:
+                manual_text = input("请输入设备地址（十进制或 0x 十六进制）：").strip()
+                try:
+                    return parse_address(manual_text, default), config
+                except ValueError as exc:
+                    print(f"输入错误：{exc}")
+
+        if text == "2":
+            print("\n[自动扫描] 正在扫描地址 1～254，请稍候...")
+
+            def show_progress(address):
+                if address == 1 or address % 16 == 0:
+                    print(f"  已检查到地址 0x{address:02X} ({address}/254)")
+
+            original_timeout = getattr(ser, "timeout", 0.2)
+            ser.timeout = 0.12
+            try:
+                found_address = scan_modbus_addresses(
+                    ser,
+                    start_address=1,
+                    end_address=254,
+                    timeout=0.12,
+                    progress_callback=show_progress,
+                )
+            finally:
+                ser.timeout = original_timeout
+
+            if found_address is None:
+                print("\n[自动扫描] 未扫描到可通信设备。")
+                continue
+
+            print(f"\n[自动扫描] 已找到可通信设备，地址：0x{found_address:02X}（十进制 {found_address}）")
+
+            matched_configs = [
+                candidate
+                for candidate in DEVICE_CONFIGS.values()
+                if candidate["default_address"] == found_address
+            ]
+
+            if matched_configs:
+                matched_config = matched_configs[0]
+                print(f"地址已匹配现有型号：{matched_config['name']}")
+                return found_address, matched_config
+
+            print("该地址无法匹配现有 device_config 型号。")
+            print("请手动选择型号；后续通信将使用已扫描到的地址。")
+            selected_config = choose_device()
+            if selected_config is None:
+                return None, None
+            return found_address, selected_config
+
         try:
-            return parse_address(text, default)
+            return parse_address(text, default), config
         except ValueError as exc:
             print(f"输入错误：{exc}")
 
@@ -167,20 +229,36 @@ def main():
             print("程序已退出。")
             return
 
-        address = prompt_address(config)
         port = choose_port()
         if port is None:
             print("未建立串口连接，将返回设备选择菜单。")
             continue
 
         try:
-            ser = open_serial_port(port, config["baudrate"])
+            ser = open_serial_port(port, config["baudrate"], timeout=0.2)
         except ModbusCommunicationError as exc:
             print(f"\n[串口连接失败] {exc}")
             print("排查建议：关闭串口占用软件，确认端口号和接线。")
             continue
 
         print(f"\n串口连接成功：{port}")
+
+        address, selected_config = prompt_address(config, ser)
+        if address is None:
+            ser.close()
+            print("已取消当前操作。")
+            continue
+
+        if selected_config is not config:
+            ser.close()
+            config = selected_config
+            try:
+                ser = open_serial_port(port, config["baudrate"], timeout=0.2)
+            except ModbusCommunicationError as exc:
+                print(f"\n[串口连接失败] {exc}")
+                continue
+            print(f"\n已切换到型号：{config['name']}，串口重新连接：{port}")
+
         try:
             result = read_menu(ser, config, address, port)
         finally:

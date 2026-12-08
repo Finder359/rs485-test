@@ -188,3 +188,45 @@ def send_and_read(ser, request, expected_address, timeout=2.0):
     response = receive_response(ser, timeout)
     validate_response(response, expected_address)
     return response
+
+
+def scan_modbus_addresses(ser, start_address=1, end_address=254, timeout=0.12, progress_callback=None):
+    """扫描地址，找到第一个有有效 Modbus 响应的地址后立即停止。
+
+    扫描使用通用的功能码 3、起始地址 0、读取 1 个寄存器请求。
+    正常响应或合法的 0x83 异常响应都会被视为可通信地址。
+    """
+    for address in range(start_address, end_address + 1):
+        if progress_callback:
+            progress_callback(address)
+
+        try:
+            ser.reset_input_buffer()
+            ser.reset_output_buffer()
+
+            request = build_read_request(address, 0x0000, 1, 0x03)
+            written = ser.write(request)
+            ser.flush()
+
+            if written != len(request):
+                continue
+
+            response = receive_response(ser, timeout)
+            if len(response) < 5:
+                continue
+
+            if response[0] != address:
+                continue
+
+            received_crc = int.from_bytes(response[-2:], "little")
+            calculated_crc = calculate_crc(response[:-2])
+            if received_crc != calculated_crc:
+                continue
+
+            function_code = response[1]
+            if function_code == 0x03 or function_code == 0x83:
+                return address
+        except (ModbusCommunicationError, serial.SerialException, ValueError, OSError):
+            continue
+
+    return None
